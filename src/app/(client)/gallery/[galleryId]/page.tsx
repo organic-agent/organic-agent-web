@@ -16,7 +16,7 @@
  * 삭제가 컨셉 분류 단계와 같고, 단계 칩도 "컨셉 분류"로 간다. 고른 사진은 그대로다. "정리 끝내기"로 셀렉 화면에 돌아간다.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { isSidebarOnlyViewport, useSidebar } from "@/components/SidebarProvider";
 import { PhotoIcon, SparkleIcon, UploadIcon } from "@/components/icons";
@@ -134,7 +134,8 @@ export default function ClientGalleryPage() {
   const reviewing = phase === "submitted" || phase === "review" || phase === "album" || phase === "done";
   // 사이드바 기본값: 1단계 닫힘 · 2단계부터 열림. 사용자가 직접 여닫은 기록(쿠키)이 있으면 그 값을 따른다.
   // 640 미만에서는 사이드바가 사진을 가리므로 저절로 열지 않는다(항목을 눌러 닫은 것을 다시 여는 일도 없게)
-  useEffect(() => {
+  // 칠하기 전에 연다(layout effect) — 닫힌 채 한 번 칠한 뒤 열면 본문 전체가 사이드바 폭만큼 밀린다(화면 밀림)
+  useLayoutEffect(() => {
     if (selecting && !hasPreference && collapsed && !isSidebarOnlyViewport()) setCollapsed(false);
   }, [selecting, hasPreference, collapsed, setCollapsed]);
 

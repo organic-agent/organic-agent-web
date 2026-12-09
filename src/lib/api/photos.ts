@@ -111,6 +111,9 @@ export type PhotoResponse = {
   excludedBy: number | null;
   /** 마지막 별점 수정 시각 — 별점이 없거나 작가 · 게스트 응답이면 null */
   ratedAt: string | null;
+  /** 사람이 보는 방향의 가로 · 세로 픽셀 — 격자가 사진을 받기 전에 칸 비율을 잡는다. 임베딩 전이면 null, 옛 서버면 없음 */
+  width?: number | null;
+  height?: number | null;
 };
 
 export type PhotoPageResponse = {

@@ -27,7 +27,7 @@
  * drag(usePhotoMove)를 주면 타일을 누른 채 6px 넘게 끌어 폴더로 옮긴다 — 고른 타일이면 고른 전부, 아니면 그 한 장.
  */
 
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { PhotoIcon, SparkleIcon, StarFillIcon } from "@/components/icons";
 import type { PhotoResponse } from "@/lib/api/photos";
 import { reportPreviewError } from "@/lib/api/previewAccess";
@@ -110,6 +110,23 @@ function tileAt(container: HTMLElement, clientX: number, clientY: number): numbe
 /** 사진 비율 캐시(가로/세로) — 폴더를 오가도, 다시 그려도 잊지 않는다 */
 const ratioCache = new Map<number, number>();
 
+/** 서버가 알려 준 비율(가로/세로) — 크기를 모르면(임베딩 전 · 옛 서버) null */
+function serverRatio(photo: PhotoResponse): number | null {
+  return photo.width && photo.height ? photo.width / photo.height : null;
+}
+
+/** ResizeObserver의 contentRect.width와 같은 폭(테두리 · 안쪽 여백을 뺀 폭, 내림) — 첫 칠하기 전에 같은 값으로 재야 다시 흐르지 않는다 */
+function contentWidthOf(el: HTMLElement): number {
+  const s = getComputedStyle(el);
+  const edges = parseFloat(s.paddingLeft) + parseFloat(s.paddingRight) + parseFloat(s.borderLeftWidth) + parseFloat(s.borderRightWidth);
+  return Math.floor(el.getBoundingClientRect().width - edges);
+}
+
+/** 칸 비율 — 사진에서 배운 값 → 서버가 알려 준 값 → 가로 3:2 순. 서버 값이 맞으면 사진이 도착해도 줄을 다시 짜지 않는다 */
+function ratioOf(photo: PhotoResponse): number {
+  return ratioCache.get(photo.photoId) ?? serverRatio(photo) ?? DEFAULT_RATIO;
+}
+
 type Row = { photos: PhotoResponse[]; height: number; widths: number[] };
 
 function layoutRows(photos: PhotoResponse[], width: number, rowHeight: number): Row[] {
@@ -139,7 +156,7 @@ function layoutRows(photos: PhotoResponse[], width: number, rowHeight: number): 
   }
 
   for (const photo of photos) {
-    const ratio = ratioCache.get(photo.photoId) ?? DEFAULT_RATIO;
+    const ratio = ratioOf(photo);
     current.push(photo);
     ratios.push(ratio);
     sum += ratio;
@@ -326,9 +343,12 @@ export function PhotoGrid({
   const [ratioNonce, setRatioNonce] = useState(0);
   const frameRef = useRef<number | null>(null);
 
-  useEffect(() => {
+  // 첫 칠하기 전에 폭을 잰다(layout effect) — 폭 0으로 한 번 칠하면 줄 없이 비었다가 다음 칠하기에 줄이 생기며
+  // 아래 것(셀렉 화면의 별점 묶음 머리글)을 밀어낸다(화면 밀림)
+  useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+    setWidth(contentWidthOf(el));
     const observer = new ResizeObserver((entries) => {
       const next = Math.floor(entries[0]?.contentRect.width ?? 0);
       setWidth((prev) => (prev === next ? prev : next));
@@ -349,12 +369,11 @@ export function PhotoGrid({
     el?.scrollIntoView({ block: "nearest" });
   }, [scrollToId]);
 
-  function learnRatio(photoId: number, img: HTMLImageElement) {
+  function learnRatio(photo: PhotoResponse, img: HTMLImageElement) {
     if (!img.naturalWidth || !img.naturalHeight) return;
     const ratio = img.naturalWidth / img.naturalHeight;
-    const known = ratioCache.get(photoId);
-    if (known !== undefined && Math.abs(known - ratio) < 0.01) return;
-    ratioCache.set(photoId, ratio);
+    if (Math.abs(ratioOf(photo) - ratio) < 0.01) return;
+    ratioCache.set(photo.photoId, ratio);
     if (frameRef.current === null) {
       frameRef.current = window.requestAnimationFrame(() => {
         frameRef.current = null;
@@ -582,7 +601,7 @@ export function PhotoGrid({
                     alt=""
                     loading="lazy"
                     draggable={false}
-                    onLoad={(e) => learnRatio(photo.photoId, e.currentTarget)}
+                    onLoad={(e) => learnRatio(photo, e.currentTarget)}
                     // CDN 고정 주소가 403이면 알린다 — 쿠키를 다시 받아 한 번 다시 부르고, 그래도 깨지면 서명 URL로 물러난다(previewAccess)
                     onError={(e) => reportPreviewError(e.currentTarget, photo.viewUrl)}
                     className="size-full object-cover"
