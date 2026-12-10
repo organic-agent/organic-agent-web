@@ -159,6 +159,9 @@ export async function listAllPhotos(galleryId: number): Promise<PhotoResponse[]>
   return (await listAllPhotosWithExpiry(galleryId)).photos;
 }
 
+/** [listAllPhotosWithExpiry]가 한 번에 받는 장수. 서버 `PhotoService.LIST_MAX_SIZE`(1,000)를 넘으면 서버가 깎는다. */
+const LIST_ALL_PAGE_SIZE = 1000;
+
 /**
  * [listAllPhotos]에 주소가 만료되는지(viewUrlsExpire)를 함께 — 한 페이지라도 만료되면 만료로 본다.
  * 옛 서버처럼 값이 없으면 만료로 본다(지금처럼 갱신을 돈다).
@@ -169,7 +172,8 @@ export async function listAllPhotosWithExpiry(
   const byId = new Map<number, PhotoResponse>();
   let viewUrlsExpire = false;
   for (let page = 0; page < 50; page++) {
-    const res = await listPhotos(galleryId, page, 200);
+    // 한 쪽 1,000장(서버 사진 목록 상한) — 7,189장 갤러리가 36번이 아니라 8번 왕복이면 끝난다.
+    const res = await listPhotos(galleryId, page, LIST_ALL_PAGE_SIZE);
     for (const photo of res.contents) byId.set(photo.photoId, photo);
     viewUrlsExpire ||= res.viewUrlsExpire ?? true;
     if (!res.hasNext) break;
