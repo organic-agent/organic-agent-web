@@ -16,6 +16,8 @@
  *   선택은 스냅샷 GET, 별점은 전체 목록 GET(onRatings로 화면에 넘긴다). 처음 · 탭 복귀 때는 번호를 먼저 읽고 목록을 읽은 뒤,
  *   목록 적용에 성공했을 때만 그 번호를 기준값으로 둔다(목록 뒤에 읽은 번호를 기준으로 삼으면 그 사이 변경을 놓친다).
  *   요청은 겹치지 않게 직렬이고, 갤러리를 떠난 뒤 온 늦은 응답은 버린다. 실패하면 기준값을 그대로 두고 다음 주기에 다시.
+ *   내 별점 · 담기 · 빼기 응답이 실어 온 번호 전후(ownRevision)로 기준값을 옮겨, 내 변경 때문에는 목록을 다시 읽지 않는다 —
+ *   기준값이 before와 같을 때만 after로(그 사이는 모두 내 쓰기). 조회 도중에 옮겨졌으면 조회 끝의 번호가 덮어 한 번 더 읽을 뿐이다.
  * - 상대가 바꾼 선택은 partnerChange로 알린다(담은 · 뺀 id) — 화면이 타일을 잠깐 강조하고 장수가 바뀌면 스낵바를 띄운다.
  * - 휴지통(제외, 이슈 160)은 exclusionRevision이 바뀌면 onExclusions로 알리기만 한다 — 사진 · 폴더는 페이지가, 휴지통 목록은 셀렉 화면이 다시 읽는다.
  * - live가 꺼져 있으면(스튜디오 초대 · 혼자) 전처럼 15초마다 · 탭이 다시 보일 때 스냅샷만 읽는다.
@@ -24,6 +26,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { track } from "@/lib/analytics";
 import { ApiError } from "@/lib/api/client";
+import { subscribeOwnRevision } from "@/lib/api/ownRevision";
 import { listGalleryRatings, type PhotoRatingResponse } from "@/lib/api/ratings";
 import { deselectPhotos, getPhotoSelection, getSelectionSync, type PhotoSelectionResponse, selectPhotos, type SelectionSyncResponse } from "@/lib/api/selection";
 
@@ -207,12 +210,18 @@ export function useSelectionSync(
     function onVisible() {
       if (document.visibilityState === "visible") void tick();
     }
+    const unsubscribe = subscribeOwnRevision((g, kind, before, after) => {
+      if (g !== galleryId || known === null) return;
+      if (kind === "rating" && known.ratingRevision === before) known = { ...known, ratingRevision: after };
+      if (kind === "selection" && known.selectionRevision === before) known = { ...known, selectionRevision: after };
+    });
     void tick();
     schedule();
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
+      unsubscribe();
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [galleryId, liveEnabled, apply]);

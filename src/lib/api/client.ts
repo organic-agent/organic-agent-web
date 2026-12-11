@@ -121,6 +121,13 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
+/** api와 같고 응답 헤더도 돌려준다 — 쓰기 응답의 변경 번호(Sync-Revision-*)를 읽는 곳만 쓴다. */
+export async function apiWithHeaders<T>(path: string, options: ApiOptions = {}): Promise<{ data: T; headers: Headers }> {
+  const res = await authorizedResponse(path, options);
+  const text = await res.text();
+  return { data: (text ? JSON.parse(text) : undefined) as T, headers: res.headers };
+}
+
 /** PDF 등 바이너리도 같은 Bearer 인증 · 만료 재발급 · 에러 처리를 사용한다. */
 export async function apiBlob(path: string, options: ApiOptions = {}): Promise<Blob> {
   const res = await authorizedResponse(path, options);
