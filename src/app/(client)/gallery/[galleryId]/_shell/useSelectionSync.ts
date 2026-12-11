@@ -10,10 +10,14 @@
  * 서버가 거절한 오류는 onRejected로도 넘긴다 — 화면이 오류 코드(선택 마감 지남 등)를 보고 잠글 수 있게.
  *
  * 함께 고르는 사람의 변경(이슈 148, 서버 #351):
- * - live가 켜지면(개인 갤러리 · 멤버 2명) 3초마다 변경 번호(selection-sync)만 읽고, 번호가 바뀐 쪽 목록만 다시 읽는다 —
+ * - live가 켜지면(개인 갤러리 · 멤버 2명) 3초마다 변경 번호(selection-sync)만 읽고, 번호가 바뀐 쪽 목록만 다시 읽는다.
+ *   상대가 30초 동안 아무것도 바꾸지 않으면 간격을 6 · 12 · 15초로 늘리고, 상대 변경을 보면 다시 3초로 돌아간다
+ *   (열어만 둔 화면이 3초마다 묻지 않게 — 같이 고르는 동안은 그대로 3초) —
  *   선택은 스냅샷 GET, 별점은 전체 목록 GET(onRatings로 화면에 넘긴다). 처음 · 탭 복귀 때는 번호를 먼저 읽고 목록을 읽은 뒤,
  *   목록 적용에 성공했을 때만 그 번호를 기준값으로 둔다(목록 뒤에 읽은 번호를 기준으로 삼으면 그 사이 변경을 놓친다).
  *   요청은 겹치지 않게 직렬이고, 갤러리를 떠난 뒤 온 늦은 응답은 버린다. 실패하면 기준값을 그대로 두고 다음 주기에 다시.
+ *   내 별점 · 담기 · 빼기 응답이 실어 온 번호 전후(ownRevision)로 기준값을 옮겨, 내 변경 때문에는 목록을 다시 읽지 않는다 —
+ *   기준값이 before와 같을 때만 after로(그 사이는 모두 내 쓰기). 조회 도중에 옮겨졌으면 조회 끝의 번호가 덮어 한 번 더 읽을 뿐이다.
  * - 상대가 바꾼 선택은 partnerChange로 알린다(담은 · 뺀 id) — 화면이 타일을 잠깐 강조하고 장수가 바뀌면 스낵바를 띄운다.
  * - 휴지통(제외, 이슈 160)은 exclusionRevision이 바뀌면 onExclusions로 알리기만 한다 — 사진 · 폴더는 페이지가, 휴지통 목록은 셀렉 화면이 다시 읽는다.
  * - live가 꺼져 있으면(스튜디오 초대 · 혼자) 전처럼 15초마다 · 탭이 다시 보일 때 스냅샷만 읽는다.
@@ -22,13 +26,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { track } from "@/lib/analytics";
 import { ApiError } from "@/lib/api/client";
+import { subscribeOwnRevision } from "@/lib/api/ownRevision";
 import { listGalleryRatings, type PhotoRatingResponse } from "@/lib/api/ratings";
 import { deselectPhotos, getPhotoSelection, getSelectionSync, type PhotoSelectionResponse, selectPhotos, type SelectionSyncResponse } from "@/lib/api/selection";
 
 const FLUSH_MS = 300;
 const POLL_MS = 15_000;
-/** 변경 번호 조회 주기 — 서버가 정한 값(Swagger) */
+/** 변경 번호 조회 주기 — 서버가 정한 값(Swagger). 상대가 움직이는 동안의 간격 */
 const LIVE_MS = 3_000;
+/** 상대 변경이 이만큼 없으면 간격을 늘리기 시작한다 */
+const LIVE_QUIET_MS = 30_000;
+/** 늘린 간격의 상한 — 함께 고르기가 아닌 화면(POLL_MS)과 같은 15초 */
+const LIVE_MAX_MS = 15_000;
 
 const idsOf = (s: PhotoSelectionResponse | null) => new Set(s?.photos.map((p) => p.photo.photoId) ?? []);
 
@@ -53,8 +62,8 @@ export function useSelectionSync(
     enabled: boolean;
     /** 내 사용자 id — 상대가 바꾼 것만 가려낸다 */
     meId: number | null;
-    /** 별점 전체 목록이 왔을 때 — 화면이 사진 목록의 점수 · 매긴 사람 · 시각을 통째로 바꾼다 */
-    onRatings: (list: PhotoRatingResponse[]) => void;
+    /** 별점 전체 목록이 왔을 때 — 화면이 사진 목록의 점수 · 매긴 사람 · 시각을 통째로 바꾼다. 상대가 바꾼 별점이 있었으면 true */
+    onRatings: (list: PhotoRatingResponse[]) => boolean | void;
     /** 휴지통 변경 번호(exclusionRevision)가 바뀌었을 때(이슈 160) — 화면이 사진 · 폴더 · 공유 · 휴지통 목록을 다시 읽는다. 처음 들어올 때는 부르지 않는다 */
     onExclusions?: () => void;
   },
@@ -80,24 +89,25 @@ export function useSelectionSync(
     onExclusionsRef.current = live?.onExclusions;
   });
 
-  /** 새 스냅샷에서 상대가 바꾼 것 — 내가 담은(addedByUserId가 나) 항목과 지금 보내는 중인 것은 뺀다 */
+  /** 새 스냅샷에서 상대가 바꾼 것 — 내가 담은(addedByUserId가 나) 항목과 지금 보내는 중인 것은 뺀다. 있었으면 true */
   const noticePartner = useCallback(
-    (prev: PhotoSelectionResponse | null, next: PhotoSelectionResponse) => {
-      if (!liveEnabled || !prev) return;
+    (prev: PhotoSelectionResponse | null, next: PhotoSelectionResponse): boolean => {
+      if (!liveEnabled || !prev) return false;
       const before = idsOf(prev);
       const after = idsOf(next);
       const pending = localRef.current;
       const added = next.photos.filter((p) => !before.has(p.photo.photoId) && p.addedByUserId !== null && p.addedByUserId !== meId).map((p) => p.photo.photoId);
       const removed = [...before].filter((id) => !after.has(id) && (pending === null || pending.has(id)));
-      if (added.length === 0 && removed.length === 0) return;
+      if (added.length === 0 && removed.length === 0) return false;
       setPartnerChange({ added, removed, nonce: Date.now() });
+      return true;
     },
     [liveEnabled, meId],
   );
 
   const apply = useCallback(
-    (next: PhotoSelectionResponse, resetLocal: boolean) => {
-      noticePartner(serverRef.current, next);
+    (next: PhotoSelectionResponse, resetLocal: boolean): boolean => {
+      const partnerChanged = noticePartner(serverRef.current, next);
       serverRef.current = next;
       setServer(next);
       if (resetLocal || localRef.current === null) {
@@ -105,6 +115,7 @@ export function useSelectionSync(
         localRef.current = ids;
         setLocal(ids);
       }
+      return partnerChanged;
     },
     [noticePartner],
   );
@@ -143,7 +154,7 @@ export function useSelectionSync(
     };
   }, [refresh, liveEnabled]);
 
-  // ── 3초 변경 번호(live): 번호가 다를 때만 그 목록을 읽는다 ──
+  // ── 3초 변경 번호(live): 번호가 다를 때만 그 목록을 읽는다. 상대가 조용하면 간격을 늘린다 ──
   useEffect(() => {
     if (!liveEnabled) return;
     let cancelled = false;
@@ -151,6 +162,9 @@ export function useSelectionSync(
     let running = false;
     /** 목록 적용에 성공한 번호 — null이면 아직 처음(둘 다 읽는다) */
     let known: SelectionSyncResponse | null = null;
+    /** 마지막으로 상대 변경을 본 시각 — 들어온 뒤 30초는 3초로 묻는다 */
+    let lastPartnerAt = Date.now();
+    let delay = LIVE_MS;
     async function tick() {
       if (running || cancelled) return;
       running = true;
@@ -162,15 +176,19 @@ export function useSelectionSync(
         if (needSelection) {
           const next = await getPhotoSelection(galleryId);
           if (cancelled) return;
-          apply(next, !dirtyRef.current && !flushingRef.current);
+          if (apply(next, !dirtyRef.current && !flushingRef.current)) lastPartnerAt = Date.now();
         }
         if (needRatings) {
           const list = await listGalleryRatings(galleryId);
           if (cancelled) return;
-          onRatingsRef.current?.(list);
+          if (onRatingsRef.current?.(list) === true) lastPartnerAt = Date.now();
         }
-        // 휴지통(제외)은 목록을 여기서 읽지 않고 화면에 알리기만 — 사진 · 폴더는 페이지가, 휴지통 목록은 셀렉 화면이 다시 읽는다
-        if (known !== null && known.exclusionRevision !== rev.exclusionRevision) onExclusionsRef.current?.();
+        // 휴지통(제외)은 목록을 여기서 읽지 않고 화면에 알리기만 — 사진 · 폴더는 페이지가, 휴지통 목록은 셀렉 화면이 다시 읽는다.
+        // 누가 옮겼는지 번호로는 모르므로 움직임으로 본다(드물다)
+        if (known !== null && known.exclusionRevision !== rev.exclusionRevision) {
+          onExclusionsRef.current?.();
+          lastPartnerAt = Date.now();
+        }
         known = rev;
       } catch {
         // 기준값은 그대로 — 다음 주기에 다시
@@ -178,21 +196,32 @@ export function useSelectionSync(
         running = false;
       }
     }
+    /** 상대가 30초 안에 움직였으면 3초, 아니면 직전 간격의 두 배(15초까지) */
+    function nextDelay(): number {
+      delay = Date.now() - lastPartnerAt < LIVE_QUIET_MS ? LIVE_MS : Math.min(delay * 2, LIVE_MAX_MS);
+      return delay;
+    }
     function schedule() {
       timer = setTimeout(async () => {
         if (document.visibilityState === "visible") await tick();
         if (!cancelled) schedule();
-      }, LIVE_MS);
+      }, nextDelay());
     }
     function onVisible() {
       if (document.visibilityState === "visible") void tick();
     }
+    const unsubscribe = subscribeOwnRevision((g, kind, before, after) => {
+      if (g !== galleryId || known === null) return;
+      if (kind === "rating" && known.ratingRevision === before) known = { ...known, ratingRevision: after };
+      if (kind === "selection" && known.selectionRevision === before) known = { ...known, selectionRevision: after };
+    });
     void tick();
     schedule();
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
+      unsubscribe();
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [galleryId, liveEnabled, apply]);

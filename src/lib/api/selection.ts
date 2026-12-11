@@ -13,7 +13,8 @@
 import { isDemoActive } from "@/lib/demo/demoMode";
 import { demoFetch } from "@/lib/demo/demoServer";
 import { baseUrl } from "@/lib/api/baseUrl";
-import { api, ApiError } from "@/lib/api/client";
+import { api, ApiError, apiWithHeaders } from "@/lib/api/client";
+import { noteOwnRevision } from "@/lib/api/ownRevision";
 import type { PhotoResponse } from "@/lib/api/photos";
 import { withPreviewMode } from "@/lib/api/previewAccess";
 import type { RetouchRequestItem } from "@/lib/api/retouch";
@@ -82,25 +83,29 @@ export function getPhotoSelection(
  * 사진 담기 — 부부만. 실패: 409(이미 담긴 사진 섞임) ·
  * 400(계약 장수 초과·빈 목록·PENDING 사진) — 모두 통째 거절.
  */
-export function selectPhotos(
+export async function selectPhotos(
   galleryId: number,
   photoIds: number[],
 ): Promise<PhotoSelectionResponse> {
-  return api(`/api/v1/galleries/${galleryId}/photo-selection/photos`, {
+  const { data, headers } = await apiWithHeaders<PhotoSelectionResponse>(`/api/v1/galleries/${galleryId}/photo-selection/photos`, {
     method: "POST",
     body: { photoIds, retouchPhotos: [] },
   });
+  noteOwnRevision(galleryId, "selection", headers);
+  return data;
 }
 
 /** 여러 장 빼기 — 앨범에 없는 id가 섞여도 나머지는 빠진다. */
-export function deselectPhotos(
+export async function deselectPhotos(
   galleryId: number,
   photoIds: number[],
 ): Promise<PhotoSelectionResponse> {
-  return api(`/api/v1/galleries/${galleryId}/photo-selection/photos`, {
+  const { data, headers } = await apiWithHeaders<PhotoSelectionResponse>(`/api/v1/galleries/${galleryId}/photo-selection/photos`, {
     method: "DELETE",
     body: { photoIds },
   });
+  noteOwnRevision(galleryId, "selection", headers);
+  return data;
 }
 
 /** 한 장 빼기 — 앨범에 없으면 404(조용히 넘어가지 않는다). */

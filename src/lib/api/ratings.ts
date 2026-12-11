@@ -10,7 +10,8 @@
  * 사진별 기록(listPhotoRatingHistory)은 별점이 실제로 바뀐 커밋마다 한 줄씩 쌓인 이력이다 — 서버 #374.
  */
 
-import { api } from "@/lib/api/client";
+import { api, apiWithHeaders } from "@/lib/api/client";
+import { noteOwnRevision } from "@/lib/api/ownRevision";
 
 export type PhotoRatingResponse = {
   photoId: number;
@@ -56,23 +57,26 @@ export function listPhotoRatingHistory(galleryId: number, photoId: number): Prom
  * 별점 매기기 — 같은 사진에 다시 보내면 덮어쓴다(그래서 PUT).
  * 실패: 400(1~5 밖) · 403(부부인데 마감/미공개) · 404(이 갤러리의 사진 아님).
  */
-export function ratePhoto(
+export async function ratePhoto(
   galleryId: number,
   photoId: number,
   score: number,
 ): Promise<PhotoRatingResponse> {
-  return api(`/api/v1/galleries/${galleryId}/photos/${photoId}/rating`, {
+  const { data, headers } = await apiWithHeaders<PhotoRatingResponse>(`/api/v1/galleries/${galleryId}/photos/${photoId}/rating`, {
     method: "PUT",
     body: { score },
   });
+  noteOwnRevision(galleryId, "rating", headers);
+  return data;
 }
 
 /** 별점 지우기 — 매긴 적 없어도 204(멱등). 이 갤러리의 사진이 아니면 404. */
-export function clearPhotoRating(
+export async function clearPhotoRating(
   galleryId: number,
   photoId: number,
 ): Promise<void> {
-  return api(`/api/v1/galleries/${galleryId}/photos/${photoId}/rating`, {
+  const { headers } = await apiWithHeaders<void>(`/api/v1/galleries/${galleryId}/photos/${photoId}/rating`, {
     method: "DELETE",
   });
+  noteOwnRevision(galleryId, "rating", headers);
 }
