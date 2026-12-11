@@ -166,6 +166,12 @@ function layoutRows(photos: PhotoResponse[], width: number, rowHeight: number): 
   return rows;
 }
 
+/*
+ * 줄마다 content-visibility: auto — 화면 밖 줄은 브라우저가 스타일 · 배치 · 칠하기를 건너뛴다. 7,000장 갤러리에서 별점 · 사진 크기를
+ * 바꿀 때마다 화면 밖 줄 수백 개를 다시 배치하던 몫이다(로컬 측정 p75 약 380 → 165ms). 줄 높이는 style로 정해져 있어 건너뛰는 동안에도
+ * 자리(스크롤 길이)가 그대로다. 줄 상자는 건너뛰지 않아 tileAt의 줄 찾기는 그대로고, 손 아래 줄은 화면 안이라 칸도 배치돼 있다.
+ */
+
 /** 사람 색 위의 글자 · 체크 색 — 파스텔 위에서 어느 색이든 8:1 이상(이슈 148) */
 const MARK_INK = "var(--contents-dark-bgd-default)";
 
@@ -526,7 +532,7 @@ export function PhotoGrid({
   return (
     <div ref={containerRef} className={`flex select-none flex-col gap-2 pb-6 ${gutter ? "px-5 max-[480px]:px-3" : ""}`}>
       {rows.map((row, rowIndex) => (
-        <div key={row.photos[0]?.photoId ?? rowIndex} data-row className="flex gap-2" style={{ height: row.height }}>
+        <div key={row.photos[0]?.photoId ?? rowIndex} data-row className="flex gap-2" style={{ height: row.height, contentVisibility: "auto" }}>
           {row.photos.map((photo, i) => {
             const selected = selectedIds.has(photo.photoId) || (markedIds?.has(photo.photoId) ?? false);
             const current = currentId === photo.photoId;
