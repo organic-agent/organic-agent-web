@@ -21,6 +21,7 @@ import { forgetUploaded, parseRemembered, readRememberedRaw, readUploadActiveRaw
 import { RECOVERY_RECHECK_MS, matchRecoveryFiles, recoverablePending, recoveryNotice } from "@/app/(studio)/studio/gallery/[galleryId]/_shell/uploadRecovery";
 import { UPLOAD_LEAVE_NOTICE, describeUploadError, formatEta } from "@/app/(studio)/studio/gallery/[galleryId]/_shell/uploadSupport";
 import { analysisCounts, useAnalysisWatch } from "@/app/(studio)/studio/gallery/[galleryId]/_shell/useAnalysisWatch";
+import { useCoalescedRefresh } from "@/app/(studio)/studio/gallery/[galleryId]/_shell/useCoalescedRefresh";
 import { useUploadRun } from "@/app/(studio)/studio/gallery/[galleryId]/_shell/useUploadRun";
 import { useLeaveGuard } from "@/components/app/LeaveGuard";
 import { CloudUploadIcon, ErrorIcon, PauseIcon, PlayIcon, RefreshIcon, SparkleIcon } from "@/components/icons";
@@ -61,7 +62,8 @@ export function usePersonalUpload({
   const [notice, setNotice] = useState<string | null>(null);
   const [discarding, setDiscarding] = useState(false);
   const [merging, setMerging] = useState(false);
-  const lastEmbeddedRefreshRef = useRef(0);
+  // 업로드 묶음 · 임베딩 수 변화마다의 재조회를 합친다 — 30초에 한 번(끝날 때는 바로), 작가 1단계와 같은 규칙
+  const progressRefresh = useCoalescedRefresh(refreshPhotos);
   const mergingRef = useRef(false);
 
   const allPhotos = useMemo(() => (photos ?? []).filter((p) => p.status === "UPLOADED"), [photos]);
@@ -72,9 +74,9 @@ export function usePersonalUpload({
   const requestAnalysisRef = useRef<() => Promise<void>>(async () => {});
   const { run, start, abort, pause, resume, retryFailed, reset } = useUploadRun(galleryId, {
     actor: "personal",
-    onBatchUploaded: () => void refreshPhotos(),
+    onBatchUploaded: () => progressRefresh.request(),
     onFinished: async ({ done, failed, aborted }) => {
-      await refreshPhotos();
+      await progressRefresh.now();
       if (aborted) setNotice(`업로드를 취소했어요${done > 0 ? ` · ${done}장은 올라갔어요` : ""}`);
       else if (failed === 0) setNotice(`${done}장 업로드 완료 · AI가 폴더로 정리하고 있어요`);
       if (done > 0) void requestAnalysisRef.current();
@@ -120,12 +122,7 @@ export function usePersonalUpload({
           if (f && p) await mergeDuplicates(normalizeFolders(f, p.filter((x) => x.status === "UPLOADED")));
         })();
       },
-      onEmbeddedChange: () => {
-        const now = Date.now();
-        if (now - lastEmbeddedRefreshRef.current < 10_000) return;
-        lastEmbeddedRefreshRef.current = now;
-        void refreshPhotos();
-      },
+      onEmbeddedChange: () => progressRefresh.request(),
     },
   );
   const requestAnalysisJob = analysis.request;
