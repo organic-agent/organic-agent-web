@@ -281,9 +281,9 @@ export default function ClientGalleryPage() {
   /** 상대가 바꾼 별점의 사진 — 셀렉 화면이 타일을 2초 강조한다 */
   const [ratingChange, setRatingChange] = useState<{ ids: number[]; nonce: number } | null>(null);
   const applyRatings = useCallback(
-    (list: PhotoRatingResponse[]) => {
+    (list: PhotoRatingResponse[]): boolean => {
       const prev = photosRef.current;
-      if (!prev) return;
+      if (!prev) return false;
       const byId = new Map(list.map((r) => [r.photoId, r]));
       const changedByPartner: number[] = [];
       let changed = false;
@@ -301,9 +301,10 @@ export default function ClientGalleryPage() {
         }
         return { ...p, score, ratedBy, ratedAt };
       });
-      if (!changed) return;
+      if (!changed) return false;
       setPhotos(next);
       if (changedByPartner.length > 0) setRatingChange({ ids: changedByPartner, nonce: Date.now() });
+      return changedByPartner.length > 0;
     },
     [meId],
   );

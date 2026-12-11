@@ -149,7 +149,8 @@ export function SelectStage({
   /** 내 사용자 id — 나 · 상대를 가른다 */
   meId?: number | null;
   /** 별점 전체 목록이 왔을 때 — 페이지가 사진 목록의 점수 · 매긴 사람 · 시각을 통째로 바꾼다 */
-  onRatingsSynced?: (list: PhotoRatingResponse[]) => void;
+  /** 상대가 바꾼 별점이 있었으면 true — 함께 고르기 조회 간격을 3초로 되돌린다 */
+  onRatingsSynced?: (list: PhotoRatingResponse[]) => boolean | void;
   /** 상대가 바꾼 별점의 사진 — 타일을 2초 강조(페이지가 목록을 바꾸며 알려 준다) */
   ratingChange?: { ids: number[]; nonce: number } | null;
   /** 휴지통(이슈 160) 이동 · 복원이 있었을 때(내 것 · 상대 것) — 페이지가 사진 · 폴더 목록을 다시 읽는다 */
@@ -205,8 +206,9 @@ export function SelectStage({
       enabled: together && canEdit,
       meId,
       onRatings: (list: PhotoRatingResponse[]) => {
-        onRatingsSyncedRef.current?.(list);
+        const partnerChanged = onRatingsSyncedRef.current?.(list);
         setHistoryVersion((v) => v + 1);
+        return partnerChanged;
       },
       // 상대가 휴지통으로 옮기거나 복원함 — 페이지가 사진 · 폴더를, 여기서 휴지통 목록을 다시 읽는다(공유 정보는 아래 effect가 이어 받는다)
       onExclusions: () => {
