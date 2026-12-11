@@ -98,6 +98,7 @@ import {
 import { RECOVERY_RECHECK_MS, matchRecoveryFiles, recoverablePending, recoveryNotice } from "./_shell/uploadRecovery";
 import { UPLOAD_LEAVE_NOTICE, describeUploadError, formatEta } from "./_shell/uploadSupport";
 import { analysisCounts, useAnalysisWatch } from "./_shell/useAnalysisWatch";
+import { useCoalescedRefresh } from "./_shell/useCoalescedRefresh";
 import { useSelectionWatch } from "./_shell/useSelectionWatch";
 import { useUploadRun } from "./_shell/useUploadRun";
 import { parseZoom, readZoomRaw, subscribeZoom, writeZoom } from "./_shell/zoomMemory";
@@ -236,8 +237,8 @@ export default function StudioGalleryShellPage() {
   }, [galleryId]);
   // 미리보기 접근 쿠키를 늘리고, 쿠키가 실리지 않는 환경이면 서명 URL로 목록을 다시 읽는다
   usePreviewAccess(galleryId, gallery !== null, refreshPhotos);
-  // 임베딩 수가 늘 때마다(3초) 전체 목록을 다시 읽으면 수천 장에서 무겁다 — 10초에 한 번만
-  const lastEmbeddedRefreshRef = useRef(0);
+  // 업로드 묶음 · 임베딩 수 변화마다 전체 목록을 다시 읽으면 수천 장에서 무겁다 — 둘을 합쳐 30초에 한 번(끝날 때는 바로)
+  const progressRefresh = useCoalescedRefresh(refreshPhotos);
   const refreshFolders = useCallback(async () => {
     try {
       setFolders(await listConceptFolders(galleryId));
@@ -258,9 +259,9 @@ export default function StudioGalleryShellPage() {
     retryFailed,
     reset: resetUpload,
   } = useUploadRun(galleryId, {
-    onBatchUploaded: () => void refreshPhotos(),
+    onBatchUploaded: () => progressRefresh.request(),
     onFinished: async ({ done, failed, aborted }) => {
-      await refreshPhotos();
+      await progressRefresh.now();
       if (aborted) setUploadNotice(`업로드를 중단했어요. ${done}장은 올라갔어요.`);
       else if (failed === 0) setUploadNotice(`${done}장 업로드 완료 · AI가 폴더로 정리하고 있어요`);
       if (done > 0) void requestAnalysisRef.current();
@@ -302,12 +303,7 @@ export default function StudioGalleryShellPage() {
           if (f && p) await mergeDuplicates(normalizeFolders(f, p.filter((x) => x.status === "UPLOADED")));
         })();
       },
-      onEmbeddedChange: () => {
-        const now = Date.now();
-        if (now - lastEmbeddedRefreshRef.current < 10_000) return;
-        lastEmbeddedRefreshRef.current = now;
-        void refreshPhotos();
-      },
+      onEmbeddedChange: () => progressRefresh.request(),
     },
   );
   const requestAnalysisJob = analysis.request;
